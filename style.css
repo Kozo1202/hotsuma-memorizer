@@ -5,7 +5,11 @@ h1 { margin: 0 0 1em; font-size: clamp(1.5rem, 5vw, 2.6rem); }
 small { color: #705f4b; font-weight: normal; font-size: .51em; white-space: nowrap; }
 label, summary { font-weight: bold; }
 #position { margin: .6em 0; font-variant-numeric: tabular-nums; }
-#liveHint:not(:empty) { border-left: 4px solid #a22418; padding: .4em .6em; background: #fff0e7; color: #821710; font-weight: bold; }
+#liveHint:not(:empty) { border-left: 4px solid #a22418; padding: .4em .6em; background: #fff0e7; color: #a22418; font-weight: normal; }
+/* 狭い画面でも、原文の案内は必ず次の行から始める。 */
+#liveHint .hint-input, #liveHint .hint-source { display: block; overflow-wrap: anywhere; }
+#liveHint .hint-source { color: #17602d; }
+#liveHint strong { font-weight: 700; }
 #liveHint:empty { margin: 0; }
 textarea { width: 100%; min-height: 9em; padding: .6em; background: #fffdf7; border: 2px solid #8b7355; border-radius: 8px; resize: vertical; font: inherit; font-size: clamp(1.2rem, 3vw, 1.75rem); line-height: 1.65; }
 textarea[aria-invalid="true"] { border: 3px solid #a22418; }

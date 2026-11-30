@@ -75,10 +75,14 @@ function locate(offset) {
     return parts[left];
 }
 
-function positionText(offset) {
+function positionParts(offset) {
     const s = locate(offset);
-    return s.title + "　" + s.page + "・" + s.row + "行目　" +
-        ["上段", "下段"][s.half] + " " + (offset - s.offset + 1) + "文字目（アヤ通算 " + s.ayaLine + "行目）";
+    return [s.title + "　" + s.page + "・" + s.row + "行目",
+        ["上段", "下段"][s.half] + " " + (offset - s.offset + 1) + "文字目（アヤ通算 " + s.ayaLine + "行目）"];
+}
+
+function positionText(offset) {
+    return positionParts(offset).join("　");
 }
 
 // 開始位置が一つに絞れるまでは候補を残す。最後の候補が消える一字が最初の誤り。
@@ -171,6 +175,16 @@ function restore() {
     }
 }
 
+// 入力と正解を別々の行に置く。入力された文字はテキストとして扱い、括弧内だけを強調する。
+function hintLine(className, before, letter, after) {
+    const line = document.createElement("span");
+    line.className = className;
+    const strong = document.createElement("strong");
+    strong.textContent = letter;
+    line.append(before + "「", strong, "」" + after);
+    return line;
+}
+
 function render(preview = false) {
     let text = input.value;
     if (preview) {
@@ -180,6 +194,7 @@ function render(preview = false) {
     const { letters, gaps } = parseInput(text);
     let position = anchor === null ? "全アヤから入力箇所を探します" : "開始位置　" + positionText(anchor);
     let error = "";
+    const hintLines = [];
     if (letters.length || anchor !== null) {
         const { n, count, start } = inspect(letters);
         if (start !== null) {
@@ -194,14 +209,30 @@ function render(preview = false) {
             position = indent.index ? "現在地　" + positionText(start + indent.index - 1)
                 : "開始位置　" + positionText(start);
         } else if (n < letters.length) {
-            error = "入力の" + (n + 1) + "文字目「" + letters[n] + "」";
-            if (start === null) error += "で一致する箇所がなくなりました。";
-            else if (start + n === corpus.chars.length) error += "。ここで本文が終わります。";
-            else error += "　" + positionText(start + n) + "の原文は「" + corpus.chars[start + n] + "」です。";
+            const before = "入力の" + (n + 1) + "文字目";
+            const typed = letters[n];
+            let after;
+            let correction;
+            if (start === null) after = "で一致する箇所がなくなりました。";
+            else if (start + n === corpus.chars.length) after = "。ここで本文が終わります。";
+            else {
+                const offset = start + n;
+                const [page, column] = positionParts(offset);
+                after = "　" + page;
+                correction = { before: column + "の原文は", letter: corpus.chars[offset] };
+            }
+            error = before + "「" + typed + "」" + after;
+            if (correction) error += correction.before + "「" + correction.letter + "」です。";
+            if (byId("liveHint").textContent !== error) {
+                hintLines.push(hintLine("hint-input", before, typed, after));
+                if (correction) hintLines.push(hintLine("hint-source", correction.before, correction.letter, "です。"));
+            }
         }
     }
     byId("position").textContent = position;
-    if (byId("liveHint").textContent !== error) byId("liveHint").textContent = error;
+    const hint = byId("liveHint");
+    if (hintLines.length) hint.replaceChildren(...hintLines);
+    else if (hint.textContent !== error) hint.textContent = error;
     input.setAttribute("aria-invalid", String(Boolean(error)));
     byId("repeat").disabled = anchor === null;
 }
