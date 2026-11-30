@@ -8,14 +8,18 @@ let composing = false;
 
 // 一致位置は照合用の通し番号で扱い、画面に出すときだけ原文の位置に戻す。
 // Array.fromで数えるので、補助漢字なども一文字として位置を数える。
-function sounds(value) {
-    const folded = value.normalize("NFC").replace(/[ァ-ヶヽヾ]/g,
+function foldKana(value) {
+    return value.normalize("NFC").replace(/[ァ-ヶヽヾ]/g,
         ch => String.fromCharCode(ch.charCodeAt(0) - 0x60));
-    return Array.from(folded.replace(/\s/gu, ""));
+}
+
+function sounds(value) {
+    return Array.from(foldKana(value).replace(/\s/gu, ""));
 }
 
 function buildCorpus(entries) {
     const chars = [];
+    const indents = new Map();
     const segments = [];
     const starts = new Map();
     const rows = new Map();
@@ -38,6 +42,7 @@ function buildCorpus(entries) {
                 // 原文で上段と下段を分けている最初の空白を境にする。
                 // 行頭に空白だけの上段がある場合も下段の位置を保つ。
                 const split = /[ \t\u3000]+/.exec(line.trimEnd());
+                if (split && split.index === 0) indents.set(chars.length, split[0].length);
                 const halves = split
                     ? [line.slice(0, split.index), line.slice(split.index + split[0].length)]
                     : [line];
@@ -56,7 +61,7 @@ function buildCorpus(entries) {
         }
     }
     if (!chars.length) throw Error("照合する本文がありません");
-    return { chars, segments, starts, rows };
+    return { chars, segments, starts, rows, indents };
 }
 
 function locate(offset) {
@@ -100,6 +105,42 @@ function inspect(letters) {
     return { n, count: candidates.length, start: null };
 }
 
+// 句の検索には音だけを使うが、字下げの検査用に各音の直前の空白数を保持する。
+// 改行前の空白を次の行の字下げに繰り入れない。全角・半角とも一字と数える。
+function parseInput(text) {
+    const letters = [];
+    const gaps = [];
+    let spaces = 0;
+    for (const ch of foldKana(text)) {
+        if (ch === " " || ch === "　" || ch === "\t") spaces++;
+        else if (/\s/u.test(ch)) spaces = 0;
+        else {
+            gaps.push(spaces);
+            letters.push(ch);
+            spaces = 0;
+        }
+    }
+    gaps.push(spaces);
+    return { letters, gaps };
+}
+
+function indentError(start, matched, letters, gaps) {
+    for (let i = 0; i <= matched; i++) {
+        const offset = start + i;
+        const needed = corpus.indents.get(offset);
+        if (!needed) continue;
+        // 必要な空白が足りない段階では、次のかなが入力されるまで待つ。
+        if (gaps[i] <= needed && (i === letters.length || gaps[i] === needed)) continue;
+        const s = locate(offset);
+        const location = s.title + "　" + s.page + "・" + s.row + "行目";
+        const message = location + "　行頭の空白は" + needed + "字です。" +
+            (gaps[i] < needed ? "「" + corpus.chars[offset] + "」の前に空白を" +
+                (needed - gaps[i]) + "字入れてください。" : "空白を" + (gaps[i] - needed) + "字減らしてください。");
+        return { index: i, message };
+    }
+    return null;
+}
+
 function readSaved(key) {
     try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
@@ -136,10 +177,10 @@ function render(preview = false) {
         // IMEでかなになる前のローマ字は判定を保留する。変換中の候補では開始位置を固定しない。
         text = text.slice(0, input.selectionEnd).replace(/[a-zA-ZＡ-Ｚａ-ｚ]+$/u, "");
     }
-    const letters = sounds(text);
+    const { letters, gaps } = parseInput(text);
     let position = anchor === null ? "全アヤから入力箇所を探します" : "開始位置　" + positionText(anchor);
     let error = "";
-    if (letters.length) {
+    if (letters.length || anchor !== null) {
         const { n, count, start } = inspect(letters);
         if (start !== null) {
             if (!preview) anchor = start;
@@ -147,7 +188,12 @@ function render(preview = false) {
         } else {
             position = count ? "開始位置の候補 " + count + "か所" : "開始位置を特定できません";
         }
-        if (n < letters.length) {
+        const indent = start === null ? null : indentError(start, n, letters, gaps);
+        if (indent) {
+            error = indent.message;
+            position = indent.index ? "現在地　" + positionText(start + indent.index - 1)
+                : "開始位置　" + positionText(start);
+        } else if (n < letters.length) {
             error = "入力の" + (n + 1) + "文字目「" + letters[n] + "」";
             if (start === null) error += "で一致する箇所がなくなりました。";
             else if (start + n === corpus.chars.length) error += "。ここで本文が終わります。";
