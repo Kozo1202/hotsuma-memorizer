@@ -1,369 +1,218 @@
+"use strict";
 const byId = id => document.getElementById(id);
-const ayaSelect = byId("ayaSelect");
-const inputText = byId("inputText");
-const checkButton = byId("checkButton");
-const clearButton = byId("clearButton");
-const status = byId("status");
-const positionInfo = byId("positionInfo");
-const userResult = byId("userResult");
-const pageSelect = byId("pageSelect");
-const lineSelect = byId("lineSelect");
+const input = byId("inputText");
+const storageKey = "hotsuma-recitation-free-v1";
+let corpus;
+let anchor = null;
+let composing = false;
 
-// アヤ名と行番号を一緒に保存し、別のアヤに同じ行番号を適用しないようにする。
-// 行番号は内部では0始まり、画面では各ページの先頭を1行目とする。
-const storageKey = "hotsuma-recitation-v1";
-let pages = [];
-let targetLines = [];
-let locations = [];
-let currentFile = "";
-let normalPosition = 0;
-let drill = null;
-let loadNumber = 0;
-let lastEnter = 0;
-let composingText = false;
-let reference = "";
-let lineOffsets = [];
+// 一致位置は照合用の通し番号で扱い、画面に出すときだけ原文の位置に戻す。
+// Array.fromで数えるので、補助漢字なども一文字として位置を数える。
+function sounds(value) {
+    const folded = value.normalize("NFC").replace(/[ァ-ヶヽヾ]/g,
+        ch => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+    return Array.from(folded.replace(/\s/gu, ""));
+}
 
-function readSession() {
-    try {
-        return JSON.parse(localStorage.getItem(storageKey)) || {};
-    } catch {
-        return {};
+function buildCorpus(entries) {
+    const chars = [];
+    const segments = [];
+    const starts = new Map();
+    const rows = new Map();
+    for (const { aya, data } of entries) {
+        const match = /aya(\d+)([^.]*)/i.exec(aya.file);
+        const fallback = match ? "第" + Number(match[1]) + "アヤ" + match[2] : aya.file;
+        const name = String(aya.title || aya.id || "");
+        const title = !name || name === fallback ? fallback : fallback + "（" + name + "）";
+        let ayaLine = 0;
+        const ayaRows = [];
+        rows.set(aya.file, ayaRows);
+        const pages = Array.isArray(data) ? data : [data];
+        for (const [pageIndex, page] of pages.entries()) {
+            const lines = page.行 ?? page.lines;
+            if (!Array.isArray(lines) && typeof lines !== "string") throw Error(aya.file + " の行を読み取れません");
+            for (const [row, line] of (Array.isArray(lines) ? lines : [lines]).entries()) {
+                if (typeof line !== "string") throw Error(aya.file + " に文字列以外の行があります");
+                ayaRows.push(chars.length);
+                ayaLine++;
+                // 原文で上段と下段を分けている最初の空白を境にする。
+                // 行頭に空白だけの上段がある場合も下段の位置を保つ。
+                const split = /[ \t\u3000]+/.exec(line.trimEnd());
+                const halves = split
+                    ? [line.slice(0, split.index), line.slice(split.index + split[0].length)]
+                    : [line];
+                halves.forEach((part, half) => {
+                    const letters = sounds(part);
+                    if (!letters.length) return;
+                    segments.push({ offset: chars.length, file: aya.file, title, page: page.ページ || String(pageIndex + 1),
+                        row: row + 1, ayaLine, half });
+                    for (const letter of letters) {
+                        if (!starts.has(letter)) starts.set(letter, []);
+                        starts.get(letter).push(chars.length);
+                        chars.push(letter);
+                    }
+                });
+            }
+        }
+    }
+    if (!chars.length) throw Error("照合する本文がありません");
+    return { chars, segments, starts, rows };
+}
+
+function locate(offset) {
+    const parts = corpus.segments;
+    let left = 0, right = parts.length;
+    while (left + 1 < right) {
+        const mid = Math.floor((left + right) / 2);
+        if (parts[mid].offset <= offset) left = mid;
+        else right = mid;
+    }
+    return parts[left];
+}
+
+function positionText(offset) {
+    const s = locate(offset);
+    return s.title + "　" + s.page + "・" + s.row + "行目　" +
+        ["上段", "下段"][s.half] + " " + (offset - s.offset + 1) + "文字目（アヤ通算 " + s.ayaLine + "行目）";
+}
+
+// 開始位置が一つに絞れるまでは候補を残す。最後の候補が消える一字が最初の誤り。
+// 一度特定したらその位置から照合し続けるので、誤入力で別のアヤに飛ばない。
+function inspect(letters) {
+    if (anchor !== null) {
+        let n = 0;
+        while (n < letters.length && letters[n] === corpus.chars[anchor + n]) n++;
+        return { n, count: 1, start: anchor };
+    }
+    let candidates = corpus.starts.get(letters[0]) || [];
+    let n = candidates.length ? 1 : 0;
+    while (candidates.length > 1 && n < letters.length) {
+        const next = candidates.filter(start => corpus.chars[start + n] === letters[n]);
+        if (!next.length) break;
+        candidates = next;
+        n++;
+    }
+    if (candidates.length === 1) {
+        const start = candidates[0];
+        while (n < letters.length && letters[n] === corpus.chars[start + n]) n++;
+        return { n, count: 1, start };
+    }
+    return { n, count: candidates.length, start: null };
+}
+
+function readSaved(key) {
+    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+
+function save() {
+    const segment = anchor === null ? null : locate(anchor);
+    // 本文データの前方に追加があっても、別のアヤを指さないように保存する。
+    const place = segment && { file: segment.file, line: segment.ayaLine, half: segment.half,
+        column: anchor - segment.offset, first: corpus.chars[anchor] };
+    try { localStorage.setItem(storageKey, JSON.stringify({ place, draft: input.value })); } catch {}
+}
+
+function restore() {
+    const saved = readSaved(storageKey);
+    if (saved) {
+        input.value = typeof saved.draft === "string" ? saved.draft : "";
+        const p = saved.place;
+        if (p && Number.isInteger(p.column) && p.column >= 0) {
+            const s = corpus.segments.find(s => s.file === p.file && s.ayaLine === p.line && s.half === p.half);
+            if (s && s.offset + p.column < corpus.chars.length && locate(s.offset + p.column) === s &&
+                corpus.chars[s.offset + p.column] === p.first) anchor = s.offset + p.column;
+        }
+    } else {
+        const old = readSaved("hotsuma-recitation-v1");
+        if (typeof old?.draft === "string") input.value = old.draft;
+        if (Number.isInteger(old?.drill?.next)) anchor = corpus.rows.get(old.file)?.[old.drill.next] ?? null;
+        if (anchor !== null && anchor >= corpus.chars.length) anchor = null;
     }
 }
 
-function saveSession() {
-    if (!currentFile) return;
-    try {
-        localStorage.setItem(storageKey, JSON.stringify({
-            file: currentFile, normalPosition, drill, draft: inputText.value
-        }));
-    } catch {
-        // 保存が制限された端末でも、この画面での判定は続けられる。
+function render(preview = false) {
+    let text = input.value;
+    if (preview) {
+        // IMEでかなになる前のローマ字は判定を保留する。変換中の候補では開始位置を固定しない。
+        text = text.slice(0, input.selectionEnd).replace(/[a-zA-ZＡ-Ｚａ-ｚ]+$/u, "");
     }
+    const letters = sounds(text);
+    let position = anchor === null ? "全アヤから入力箇所を探します" : "開始位置　" + positionText(anchor);
+    let error = "";
+    if (letters.length) {
+        const { n, count, start } = inspect(letters);
+        if (start !== null) {
+            if (!preview) anchor = start;
+            position = (n ? "現在地　" : "開始位置　") + positionText(start + Math.max(0, n - 1));
+        } else {
+            position = count ? "開始位置の候補 " + count + "か所" : "開始位置を特定できません";
+        }
+        if (n < letters.length) {
+            error = "入力の" + (n + 1) + "文字目「" + letters[n] + "」";
+            if (start === null) error += "で一致する箇所がなくなりました。";
+            else if (start + n === corpus.chars.length) error += "。ここで本文が終わります。";
+            else error += "　" + positionText(start + n) + "の原文は「" + corpus.chars[start + n] + "」です。";
+        }
+    }
+    byId("position").textContent = position;
+    if (byId("liveHint").textContent !== error) byId("liveHint").textContent = error;
+    input.setAttribute("aria-invalid", String(Boolean(error)));
+    byId("repeat").disabled = anchor === null;
 }
 
-function setReady(ready) {
-    for (const control of [inputText, checkButton, clearButton, pageSelect,
-        lineSelect, byId("startDrill"), byId("setEnd"), byId("endDrill")]) {
-        control.disabled = !ready;
-    }
+function restart(same) {
+    if (!same) anchor = null;
+    input.value = "";
+    render();
+    save();
+    input.focus();
 }
 
-async function fetchJson(path) {
+input.addEventListener("compositionstart", () => { composing = true; });
+input.addEventListener("compositionend", () => {
+    composing = false;
+    render();
+    save();
+});
+input.addEventListener("input", event => {
+    const preview = composing || event.isComposing;
+    render(preview);
+    if (!preview) save();
+});
+byId("repeat").addEventListener("click", () => restart(true));
+byId("clear").addEventListener("click", () => restart(false));
+
+async function getJson(path) {
     const response = await fetch(path);
-    if (!response.ok) throw new Error(path + " を読み込めません");
+    if (!response.ok) throw Error(path + " を取得できません");
     return response.json();
 }
 
-async function initialize() {
-    setReady(false);
+async function openCorpus() {
+    const retry = byId("retry");
+    retry.hidden = true;
     try {
-        const list = await fetchJson("./data/aya-list.json");
-        const saved = readSession();
-        for (const aya of list) {
-            ayaSelect.add(new Option(aya.title || aya.id || aya.file, aya.file));
+        const list = await getJson("./data/aya-list.json");
+        const entries = [];
+        // 6件ずつ取得し、読み込みの完了順にかかわらず本文は一覧の順に連結する。
+        for (let i = 0; i < list.length; i += 6) {
+            byId("position").textContent = "本文を読み込んでいます　" + i + " / " + list.length;
+            entries.push(...await Promise.all(list.slice(i, i + 6).map(async aya => ({
+                aya, data: await getJson("./data/" + aya.file)
+            }))));
         }
-        if (!list.length) throw new Error("アヤの一覧が空です");
-        ayaSelect.value = list.some(aya => aya.file === saved.file) ? saved.file : list[0].file;
-        await loadAya(ayaSelect.value);
+        corpus = buildCorpus(entries);
+        restore();
+        input.disabled = byId("clear").disabled = false;
+        render();
     } catch (error) {
-        showError(error);
+        byId("position").textContent = "本文を読み込めませんでした。" + error.message;
+        retry.hidden = false;
     }
 }
 
-async function loadAya(file) {
-    // 読み込みの遅いアヤが後から到着しても、最後に選んだアヤを表示する。
-    const number = ++loadNumber;
-    setReady(false);
-    currentFile = "";
-    drill = null;
-    inputText.value = "";
-    lastEnter = 0;
-    byId("rangeBox").open = false;
-    byId("endDrill").hidden = byId("setEnd").hidden = true;
-    pageSelect.replaceChildren();
-    lineSelect.replaceChildren();
-    clearResult();
-    byId("practiceInfo").textContent = "読み込み中…";
-    try {
-        const data = await fetchJson("./data/" + file);
-        if (number !== loadNumber) return;
-        targetLines = [];
-        pages = [];
-        locations = [];
-        for (const entry of Array.isArray(data) ? data : [data]) {
-            const rows = entry.行 ?? entry.lines ?? [];
-            const lines = Array.isArray(rows) ? rows : [rows];
-            if (!lines.length) continue;
-            const page = pages.length;
-            const name = entry.ページ || "第" + (page + 1) + "ページ";
-            pages.push({ name, start: targetLines.length, lines });
-            lines.forEach((line, row) => {
-                targetLines.push(line);
-                locations.push({ page, row });
-            });
-            pageSelect.add(new Option(name, String(page)));
-        }
-        if (!targetLines.length) throw new Error("本文がありません");
-        indexText();
-        const stored = readSession();
-        const saved = stored.file === file ? stored : {};
-        normalPosition = validLine(saved.normalPosition) ? saved.normalPosition : 0;
-        const range = saved.drill;
-        if (range && validLine(range.start) && validLine(range.end) &&
-            range.start <= range.end && Number.isInteger(range.next) &&
-            range.next >= range.start && range.next <= range.end) {
-            drill = { start: range.start, end: range.end, next: range.next };
-        }
-        inputText.value = typeof saved.draft === "string" ? saved.draft : "";
-        currentFile = file;
-        setReady(true);
-        updatePosition();
-        refreshLive();
-        saveSession();
-    } catch (error) {
-        if (number !== loadNumber) return;
-        byId("practiceInfo").textContent = "";
-        showError(error);
-    }
-}
-
-function validLine(index) {
-    return Number.isInteger(index) && index >= 0 && index < targetLines.length;
-}
-
-function label(index) {
-    const { page, row } = locations[index];
-    return pages[page].name + "・" + (row + 1) + "行目";
-}
-
-function fillLines() {
-    const page = pages[Number(pageSelect.value)];
-    lineSelect.replaceChildren();
-    page.lines.forEach((text, i) => {
-        lineSelect.add(new Option((i + 1) + "行目　" + text, String(page.start + i)));
-    });
-}
-
-function updatePosition() {
-    const index = drill ? drill.next : normalPosition;
-    pageSelect.value = String(locations[index].page);
-    fillLines();
-    lineSelect.value = String(index);
-    byId("practiceInfo").textContent = drill
-        ? "特訓範囲　" + label(drill.start) + " ～ " + label(drill.end) + "　｜　次の入力　" + label(index)
-        : "通常の暗唱　" + label(index);
-    byId("setEnd").hidden = byId("endDrill").hidden = !drill;
-}
-
-function clearResult() {
-    showLive("");
-    for (const el of [status, positionInfo, userResult]) el.textContent = "";
-}
-
-function resetInput() {
-    inputText.value = "";
-    lastEnter = 0;
-    clearResult();
-    saveSession();
-    inputText.focus();
-}
-
-function switchMode(range) {
-    drill = range;
-    byId("rangeBox").open = false;
-    updatePosition();
-    resetInput();
-}
-
-byId("startDrill").addEventListener("click", () => {
-    const start = Number(lineSelect.value);
-    switchMode({ start, end: Math.min(start + 3, targetLines.length - 1), next: start });
-});
-
-byId("setEnd").addEventListener("click", () => {
-    const end = Number(lineSelect.value);
-    if (end < drill.start) {
-        status.textContent = "終了行は開始行以降を選んでください。";
-        return;
-    }
-    switchMode({ start: drill.start, end, next: drill.start });
-});
-
-byId("endDrill").addEventListener("click", () => switchMode(null));
-pageSelect.addEventListener("change", fillLines);
-ayaSelect.addEventListener("change", () => loadAya(ayaSelect.value));
-inputText.addEventListener("compositionstart", () => {
-    composingText = true;
-    lastEnter = 0;
-});
-inputText.addEventListener("compositionend", () => {
-    composingText = false;
-    refreshLive();
-    saveSession();
-});
-inputText.addEventListener("input", event => {
-    for (const el of [status, positionInfo, userResult]) el.textContent = "";
-    refreshLive(composingText || event.isComposing);
-    if (!composingText && !event.isComposing) saveSession();
-});
-clearButton.addEventListener("click", resetInput);
-checkButton.addEventListener("click", compareText);
-
-// 日本語変換を確定するEnterは、判定用の二度押しに数えない。
-inputText.addEventListener("keydown", event => {
-    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) {
-        lastEnter = 0;
-        return;
-    }
-    if (event.repeat) return;
-    const now = Date.now();
-    if (lastEnter && now - lastEnter <= 700) {
-        event.preventDefault();
-        lastEnter = 0;
-        compareText();
-    } else {
-        lastEnter = now;
-    }
-});
-
-// 原文はアヤを開いたときに一度だけ正規化する。各行の開始位置を控え、
-// 入力のたびに本文の複製や編集距離表を作らず、最初に違う文字まで照合する。
-function indexText() {
-    const lines = targetLines.map(normalizeForCompare);
-    lineOffsets = [];
-    let offset = 0;
-    for (const line of lines) {
-        lineOffsets.push(offset);
-        offset += line.length + 1;
-    }
-    reference = lines.join("\n") + "\n";
-}
-
-function describeChar(ch) {
-    if (ch === " ") return "空白";
-    if (ch === "\n") return "改行";
-    return "「" + ch + "」";
-}
-
-// 通常はどの行からでも始められる。同じ書き出しがある間は候補を残す。
-// 特訓では指定した行に固定し、別の行と一致しても正解にしない。
-function inspectInput(input, submitting = false) {
-    const first = drill ? drill.next : 0;
-    const last = drill ? drill.next : targetLines.length - 1;
-    const limit = drill && drill.end + 1 < targetLines.length
-        ? lineOffsets[drill.end + 1] : reference.length;
-    let best = -1;
-    let start = first;
-    const options = new Set();
-    let exactLine = -1;
-    for (let i = first; i <= last; i++) {
-        const base = lineOffsets[i];
-        let n = 0;
-        while (n < input.length && base + n < limit && input[n] === reference[base + n]) n++;
-        if (n < best) continue;
-        if (n > best) {
-            best = n;
-            start = i;
-            options.clear();
-        }
-        const next = base + n < limit ? reference[base + n] : "";
-        options.add(next);
-        if (n === input.length && next === "\n" && exactLine < 0) exactLine = i;
-    }
-    if (best === input.length && (!submitting || exactLine >= 0)) {
-        return { start: exactLine >= 0 ? exactLine : start, error: "" };
-    }
-    const prefix = input.slice(0, best).split("\n");
-    const where = "入力の" + prefix.length + "行目・" + (Array.from(prefix.at(-1)).length + 1) + "文字目";
-    const typed = best < input.length ? "入力は" + describeChar(input[best]) + "。" : "行の途中です。";
-    let message;
-    if (options.size === 1) {
-        const [next] = options;
-        message = next ? typed + " 原文は" + describeChar(next) + "です。" : "ここで範囲が終わります。";
-    } else {
-        message = typed + " ここまでの書き出しに合う行を確認してください。";
-    }
-    return { start, error: where + "　" + message };
-}
-
-function showLive(message) {
-    const hint = byId("liveHint");
-    if (hint.textContent !== message) hint.textContent = message;
-    inputText.setAttribute("aria-invalid", message ? "true" : "false");
-}
-
-function refreshLive(composing = false) {
-    let input = inputText.value;
-    if (composing) {
-        // 未確定のかなも照合する。変換途中のローマ字（例：「かn」のn）で
-        // 誤りを知らせないよう、カーソル直前の未変換部分は次の入力まで保留する。
-        input = input.slice(0, inputText.selectionEnd).replace(/[a-zA-ZＡ-Ｚａ-ｚ]+$/u, "");
-    }
-    showLive(currentFile && input ? inspectInput(normalizeForCompare(input)).error : "");
-}
-
-function compareText() {
-    if (!currentFile || composingText) return;
-    clearResult();
-    // 二度押しの最初のEnterが入れた末尾の改行は判定の区切りとして扱う。
-    const input = normalizeForCompare(inputText.value.replace(/\n$/, ""));
-    if (!input.trim()) {
-        status.innerHTML = '<span class="ng">入力が空です</span>';
-        return;
-    }
-    const { start, error } = inspectInput(input, true);
-    positionInfo.textContent = "判定位置：" + label(start);
-    status.innerHTML = error ? '<span class="ng">差異あり</span>' : '<span class="ok">OK</span>';
-    if (error) {
-        showLive(error);
-        // 一文字抜けただけで、それ以降をすべて誤りとして表示することを避ける。
-        return;
-    }
-    userResult.textContent = inputText.value.replace(/\n$/, "");
-    if (!drill) {
-        normalPosition = start;
-    } else {
-        const next = start + input.split("\n").length;
-        drill.next = next > drill.end ? drill.start : next;
-        if (next > drill.end) positionInfo.textContent += "　範囲の先頭に戻りました。";
-        inputText.value = "";
-        inputText.focus();
-    }
-    updatePosition();
-    saveSession();
-}
-
-function normalizeForCompare(str) {
-    return String(str)
-        .replaceAll("　", " ")
-        .replace(/[ァ-ン]/g, ch =>
-            String.fromCharCode(
-                ch.charCodeAt(0) - 0x60
-            )
-        );
-}
-
-function escapeHtml(str) {
-    return String(str)
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;");
-}
-
-function showError(error) {
-    status.innerHTML =
-        `<span class="ng">エラー: ${escapeHtml(error.message)}</span>`;
-
-    console.error(error);
-}
-
-initialize();
-
-// PWAをサブフォルダーに配置した場合も、同じ階層のService Workerを使う。
+byId("retry").addEventListener("click", openCorpus);
+openCorpus();
 if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js").catch(console.error);
-    });
+    window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(console.error));
 }
