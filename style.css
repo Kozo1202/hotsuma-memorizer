@@ -466,3 +466,23 @@ button:disabled {
     opacity: 0.55;
     cursor: default;
 }
+
+
+/* 入力のすぐそばで違いを知らせる。下の判定結果までスクロールする必要はない。 */
+#liveHint {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    color: #821710;
+    background: #fff1e9;
+    font-weight: bold;
+    line-height: 1.5;
+}
+#liveHint:not(:empty) {
+    padding: 6px 10px;
+    border-left: 4px solid #a22418;
+}
+#inputText[aria-invalid="true"] {
+    border-color: #a22418;
+    outline: 2px solid #a22418;
+}

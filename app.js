@@ -20,6 +20,9 @@ let normalPosition = 0;
 let drill = null;
 let loadNumber = 0;
 let lastEnter = 0;
+let composingText = false;
+let reference = "";
+let lineOffsets = [];
 
 function readSession() {
     try {
@@ -103,6 +106,7 @@ async function loadAya(file) {
             pageSelect.add(new Option(name, String(page)));
         }
         if (!targetLines.length) throw new Error("本文がありません");
+        indexText();
         const stored = readSession();
         const saved = stored.file === file ? stored : {};
         normalPosition = validLine(saved.normalPosition) ? saved.normalPosition : 0;
@@ -116,6 +120,7 @@ async function loadAya(file) {
         currentFile = file;
         setReady(true);
         updatePosition();
+        refreshLive();
         saveSession();
     } catch (error) {
         if (number !== loadNumber) return;
@@ -153,6 +158,7 @@ function updatePosition() {
 }
 
 function clearResult() {
+    showLive("");
     for (const el of [status, positionInfo, userResult]) el.textContent = "";
 }
 
@@ -188,7 +194,20 @@ byId("setEnd").addEventListener("click", () => {
 byId("endDrill").addEventListener("click", () => switchMode(null));
 pageSelect.addEventListener("change", fillLines);
 ayaSelect.addEventListener("change", () => loadAya(ayaSelect.value));
-inputText.addEventListener("input", saveSession);
+inputText.addEventListener("compositionstart", () => {
+    composingText = true;
+    lastEnter = 0;
+});
+inputText.addEventListener("compositionend", () => {
+    composingText = false;
+    refreshLive();
+    saveSession();
+});
+inputText.addEventListener("input", event => {
+    for (const el of [status, positionInfo, userResult]) el.textContent = "";
+    refreshLive(composingText || event.isComposing);
+    if (!composingText && !event.isComposing) saveSession();
+});
 clearButton.addEventListener("click", resetInput);
 checkButton.addEventListener("click", compareText);
 
@@ -209,73 +228,111 @@ inputText.addEventListener("keydown", event => {
     }
 });
 
+// 原文はアヤを開いたときに一度だけ正規化する。各行の開始位置を控え、
+// 入力のたびに本文の複製や編集距離表を作らず、最初に違う文字まで照合する。
+function indexText() {
+    const lines = targetLines.map(normalizeForCompare);
+    lineOffsets = [];
+    let offset = 0;
+    for (const line of lines) {
+        lineOffsets.push(offset);
+        offset += line.length + 1;
+    }
+    reference = lines.join("\n") + "\n";
+}
+
+function describeChar(ch) {
+    if (ch === " ") return "空白";
+    if (ch === "\n") return "改行";
+    return "「" + ch + "」";
+}
+
+// 通常はどの行からでも始められる。同じ書き出しがある間は候補を残す。
+// 特訓では指定した行に固定し、別の行と一致しても正解にしない。
+function inspectInput(input, submitting = false) {
+    const first = drill ? drill.next : 0;
+    const last = drill ? drill.next : targetLines.length - 1;
+    const limit = drill && drill.end + 1 < targetLines.length
+        ? lineOffsets[drill.end + 1] : reference.length;
+    let best = -1;
+    let start = first;
+    const options = new Set();
+    let exactLine = -1;
+    for (let i = first; i <= last; i++) {
+        const base = lineOffsets[i];
+        let n = 0;
+        while (n < input.length && base + n < limit && input[n] === reference[base + n]) n++;
+        if (n < best) continue;
+        if (n > best) {
+            best = n;
+            start = i;
+            options.clear();
+        }
+        const next = base + n < limit ? reference[base + n] : "";
+        options.add(next);
+        if (n === input.length && next === "\n" && exactLine < 0) exactLine = i;
+    }
+    if (best === input.length && (!submitting || exactLine >= 0)) {
+        return { start: exactLine >= 0 ? exactLine : start, error: "" };
+    }
+    const prefix = input.slice(0, best).split("\n");
+    const where = "入力の" + prefix.length + "行目・" + (Array.from(prefix.at(-1)).length + 1) + "文字目";
+    const typed = best < input.length ? "入力は" + describeChar(input[best]) + "。" : "行の途中です。";
+    let message;
+    if (options.size === 1) {
+        const [next] = options;
+        message = next ? typed + " 原文は" + describeChar(next) + "です。" : "ここで範囲が終わります。";
+    } else {
+        message = typed + " ここまでの書き出しに合う行を確認してください。";
+    }
+    return { start, error: where + "　" + message };
+}
+
+function showLive(message) {
+    const hint = byId("liveHint");
+    if (hint.textContent !== message) hint.textContent = message;
+    inputText.setAttribute("aria-invalid", message ? "true" : "false");
+}
+
+function refreshLive(composing = false) {
+    let input = inputText.value;
+    if (composing) {
+        // 未確定のかなも照合する。変換途中のローマ字（例：「かn」のn）で
+        // 誤りを知らせないよう、カーソル直前の未変換部分は次の入力まで保留する。
+        input = input.slice(0, inputText.selectionEnd).replace(/[a-zA-ZＡ-Ｚａ-ｚ]+$/u, "");
+    }
+    showLive(currentFile && input ? inspectInput(normalizeForCompare(input)).error : "");
+}
+
 function compareText() {
-    if (!currentFile) return;
+    if (!currentFile || composingText) return;
     clearResult();
-    const text = inputText.value.trimEnd();
-    if (!text.trim()) {
+    // 二度押しの最初のEnterが入れた末尾の改行は判定の区切りとして扱う。
+    const input = normalizeForCompare(inputText.value.replace(/\n$/, ""));
+    if (!input.trim()) {
         status.innerHTML = '<span class="ng">入力が空です</span>';
         return;
     }
-    const userLines = text.split(/\r?\n/);
-    // 通常は従来どおりアヤ全体から最も近い位置を探す。
-    // 特訓は指定位置に固定し、別の箇所との偶然の一致では先に進めない。
-    const start = drill ? drill.next : findBestStartLine(userLines);
-    const limit = drill ? drill.end + 1 : targetLines.length;
-    const end = Math.min(start + userLines.length, limit);
-    const actual = normalizeForCompare(userLines.join("\n"));
-    const expected = normalizeForCompare(targetLines.slice(start, end).join("\n"));
-    const ok = actual === expected;
-    status.innerHTML = ok ? '<span class="ok">OK</span>' : '<span class="ng">差異あり</span>';
+    const { start, error } = inspectInput(input, true);
     positionInfo.textContent = "判定位置：" + label(start);
-    userResult.innerHTML = buildUserOnlyDiff(actual, expected).replace(/\n/g, "<br>");
+    status.innerHTML = error ? '<span class="ng">差異あり</span>' : '<span class="ok">OK</span>';
+    if (error) {
+        showLive(error);
+        // 一文字抜けただけで、それ以降をすべて誤りとして表示することを避ける。
+        return;
+    }
+    userResult.textContent = inputText.value.replace(/\n$/, "");
     if (!drill) {
         normalPosition = start;
-    } else if (ok) {
-        // 判定結果は残し、次の入力欄だけを空にする。末尾に達したら同じ範囲を繰り返す。
-        drill.next = end > drill.end ? drill.start : end;
-        if (end > drill.end) positionInfo.textContent += "　範囲の先頭に戻りました。";
+    } else {
+        const next = start + input.split("\n").length;
+        drill.next = next > drill.end ? drill.start : next;
+        if (next > drill.end) positionInfo.textContent += "　範囲の先頭に戻りました。";
         inputText.value = "";
         inputText.focus();
     }
     updatePosition();
     saveSession();
-}
-
-function findBestStartLine(userLines) {
-    let bestIndex = 0;
-    let bestScore = Infinity;
-
-    const userText =
-        normalizeForCompare(
-            userLines.join("\n")
-        );
-
-    for (let i = 0; i < targetLines.length; i++) {
-        const candidateLines =
-            targetLines.slice(
-                i,
-                i + userLines.length
-            );
-
-        const candidateText =
-            normalizeForCompare(
-                candidateLines.join("\n")
-            );
-
-        const score =
-            levenshteinDistance(
-                userText,
-                candidateText
-            );
-
-        if (score < bestScore) {
-            bestScore = score;
-            bestIndex = i;
-        }
-    }
-
-    return bestIndex;
 }
 
 function normalizeForCompare(str) {
@@ -286,76 +343,6 @@ function normalizeForCompare(str) {
                 ch.charCodeAt(0) - 0x60
             )
         );
-}
-
-function buildUserOnlyDiff(user, correct) {
-    let html = "";
-
-    const max =
-        Math.max(
-            user.length,
-            correct.length
-        );
-
-    for (let i = 0; i < max; i++) {
-        const u = user[i] || "";
-        const c = correct[i] || "";
-
-        if (u === c) {
-            html += escapeHtml(u);
-
-        } else if (u === "") {
-            html +=
-                `<span class="diff">□(<span style="color: green; font-weight: bold;">${escapeHtml(c)}</span>)</span>`;
-
-        } else if (c === "") {
-            html +=
-                `<span class="diff">${escapeHtml(u)}(余分)</span>`;
-
-        } else {
-            html +=
-                `<span class="diff">${escapeHtml(u)}(<span style="color: green; font-weight: bold;">${escapeHtml(c)}</span>)</span>`;
-        }
-    }
-
-    return html;
-}
-
-function levenshteinDistance(a, b) {
-    const m = a.length;
-    const n = b.length;
-
-    const dp =
-        Array.from(
-            { length: m + 1 },
-            () => Array(n + 1).fill(0)
-        );
-
-    for (let i = 0; i <= m; i++) {
-        dp[i][0] = i;
-    }
-
-    for (let j = 0; j <= n; j++) {
-        dp[0][j] = j;
-    }
-
-    for (let i = 1; i <= m; i++) {
-        for (let j = 1; j <= n; j++) {
-            if (a[i - 1] === b[j - 1]) {
-                dp[i][j] =
-                    dp[i - 1][j - 1];
-            } else {
-                dp[i][j] =
-                    Math.min(
-                        dp[i - 1][j] + 1,
-                        dp[i][j - 1] + 1,
-                        dp[i - 1][j - 1] + 1
-                    );
-            }
-        }
-    }
-
-    return dp[m][n];
 }
 
 function escapeHtml(str) {

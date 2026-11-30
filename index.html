@@ -20,7 +20,7 @@
 
     <link
         rel="stylesheet"
-        href="./style.css?v=8"
+        href="./style.css?v=9"
     >
 </head>
 
@@ -30,7 +30,7 @@
         『ほつまつたゑ』暗唱支援システム
 
         <span class="version">
-            v1.1
+            v1.2
         </span>
     </h1>
 
@@ -52,8 +52,9 @@
     </details>
     <button id="endDrill" type="button" hidden>特訓を終える</button>
 
+    <div id="liveHint" role="status" aria-live="polite" aria-atomic="true"></div>
     <textarea
-        id="inputText"
+        id="inputText" aria-label="暗唱入力" aria-describedby="liveHint"
         placeholder="ここに暗唱入力"
     ></textarea>
 
@@ -112,10 +113,10 @@
 
             <ol>
                 <li>試したいアヤを選択</li>
-                <li>試したい箇所を入力</li>
+                <li>行頭から入力します。最初に異なる一字があれば、その場で入力欄の上に表示します。空白と改行も照合します。</li>
                 <li>Enterキーを2回連続で押す、または［判定］を押す</li>
                 <li>判定概要と判定位置が表示される</li>
-                <li>判定結果欄に詳細結果が表示される</li>
+                <li>正解すると判定結果欄に入力した本文が表示されます。</li>
             </ol>
 
             <h3>続きから始める・苦手な箇所を繰り返す</h3>
@@ -127,19 +128,9 @@
                 正解すると次へ進み、最後まで正解すると先頭に戻ります。差異があるときは入力を直して再判定できます。</p>
             <p>［クリア］は入力と判定結果を消します。［特訓を終える］で通常の判定に戻ります。</p>
 
-            <h3>判定結果の見方</h3>
-
-            <ul>
-                <li>黒字：正しく記憶している音</li>
-                <li>赤字＋（余分）：余分に記憶している音</li>
-                <li>赤字＋括弧内の緑字：緑字が正しい音</li>
-                <li>□＋括弧内の緑字：脱字。緑字が正しい音</li>
-            </ul>
-
-            <p>
-                ［クリア］を押すと、
-                入力欄と判定結果が初期化されます。
-            </p>
+            <p>通常の暗唱では同じ書き出しの行が複数ある間は候補を絞りながら照合します。
+                特訓中は開始位置が決まっているため、最初の一字から指定した箇所と照合します。
+                入力を直すと表示も更新されます。</p>
 
             <h3>備考</h3>
 
@@ -152,7 +143,7 @@
 
     </details>
 
-    <script src="./app.js?v=8"></script>
+    <script src="./app.js?v=9"></script>
 
 </body>
 </html>
