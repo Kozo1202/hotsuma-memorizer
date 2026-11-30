@@ -432,3 +432,37 @@ h2 {
         line-height: 1.7;
     }
 }
+
+/* 暗唱中は選択欄を閉じ、本文を見ずに現在位置だけを確認できるようにする。 */
+.range-box {
+    background: #fffaf0;
+    border: 1px solid #b8a282;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+}
+
+.range-box summary {
+    cursor: pointer;
+    color: #5a3d1f;
+    font-weight: bold;
+}
+
+.range-box label {
+    display: block;
+    margin: 10px 0 4px;
+}
+
+#practiceInfo {
+    line-height: 1.6;
+    color: #513a23;
+}
+
+#endDrill {
+    margin-bottom: 12px;
+}
+
+button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}

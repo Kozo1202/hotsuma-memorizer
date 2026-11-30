@@ -1,113 +1,65 @@
-const CACHE_NAME = 'woshite-offline-v8';
-
-const CACHE_FILES = [
-  './',
-  './index.html',
-  './style.css?v=7',
-  './app.js?v=7',
-  './manifest.webmanifest',
-  './service-worker.js',
-
-  // アイコン
-  './icons/hotsuma-icon-192.png',
-  './icons/hotsuma-icon-512.png',
-
-  // JSON
-  './data/aya-list.json',
-
-  './data/hotsuma_aya00.json',
-  './data/hotsuma_aya01.json',
-  './data/hotsuma_aya02.json',
-  './data/hotsuma_aya03.json',
-  './data/hotsuma_aya04.json',
-  './data/hotsuma_aya05.json',
-  './data/hotsuma_aya06.json',
-  './data/hotsuma_aya07.json',
-  './data/hotsuma_aya08.json',
-  './data/hotsuma_aya09.json',
-
-  './data/hotsuma_aya10.json',
-  './data/hotsuma_aya11.json',
-  './data/hotsuma_aya12.json',
-  './data/hotsuma_aya13.json',
-  './data/hotsuma_aya14.json',
-  './data/hotsuma_aya15.json',
-  './data/hotsuma_aya16.json',
-  './data/hotsuma_aya17.json',
-  './data/hotsuma_aya18.json',
-
-  './data/hotsuma_aya19i.json',
-  './data/hotsuma_aya19Ro.json',
-
-  './data/hotsuma_aya20.json',
-  './data/hotsuma_aya21.json',
-  './data/hotsuma_aya22.json',
-  './data/hotsuma_aya23.json',
-  './data/hotsuma_aya24.json',
-  './data/hotsuma_aya25.json',
-  './data/hotsuma_aya26.json',
-  './data/hotsuma_aya27.json',
-  './data/hotsuma_aya28.json',
-  './data/hotsuma_aya29.json',
-
-  './data/hotsuma_aya30.json',
-  './data/hotsuma_aya31.json',
-  './data/hotsuma_aya32.json',
-  './data/hotsuma_aya33.json',
-  './data/hotsuma_aya34.json',
-  './data/hotsuma_aya35.json',
-  './data/hotsuma_aya36.json',
-  './data/hotsuma_aya37.json',
-  './data/hotsuma_aya38.json',
-  './data/hotsuma_aya39.json',
-  './data/hotsuma_aya40.json'
+// 画面・スクリプト・スタイルの版をそろえて保存する。URLは登録先を基準に解決する。
+const CACHE_NAME = "woshite-offline-v9";
+const CORE_FILES = [
+    "./", "./index.html", "./style.css?v=8", "./app.js?v=8",
+    "./manifest.webmanifest", "./data/aya-list.json"
 ];
+const ICONS = ["./icons/hotsuma-icon-192.png", "./icons/hotsuma-icon-512.png"];
 
-self.addEventListener('install', event => {
-  self.skipWaiting();
+async function installFiles() {
+    const cache = await caches.open(CACHE_NAME);
+    const fresh = path => new Request(new URL(path, self.registration.scope), { cache: "reload" });
+    await cache.addAll(CORE_FILES.map(fresh));
 
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(async cache => {
-      for (const file of CACHE_FILES) {
+    // 第19アヤのようにファイル名に枝番があるものも、実際の一覧に従う。
+    const response = await cache.match(fresh("./data/aya-list.json"));
+    const list = await response.json();
+    for (const path of [...ICONS, ...list.map(aya => "./data/" + aya.file)]) {
         try {
-          await cache.add(file);
-          console.log('Cached:', file);
-        } catch (err) {
-          console.error('Failed:', file, err);
+            await cache.add(fresh(path));
+        } catch (error) {
+            // 個別の本文を取得できなかった場合は、次にオンラインで開いたときに保存する。
+            console.warn("事前保存できませんでした", path, error);
         }
-      }
-    })
-  );
+    }
+    await self.skipWaiting();
+}
+
+self.addEventListener("install", event => event.waitUntil(installFiles()));
+
+self.addEventListener("activate", event => {
+    event.waitUntil((async () => {
+        const keys = await caches.keys();
+        await Promise.all(keys.filter(key => key.startsWith("woshite-offline-v") && key !== CACHE_NAME)
+            .map(key => caches.delete(key)));
+        await self.clients.claim();
+    })());
 });
 
-self.addEventListener('activate', event => {
-  event.waitUntil(
-    caches.keys().then(keys => {
-      return Promise.all(
-        keys
-          .filter(key => key !== CACHE_NAME)
-          .map(key => caches.delete(key))
-      );
-    }).then(() => {
-      return self.clients.claim();
-    })
-  );
-});
-
-self.addEventListener('fetch', event => {
-  event.respondWith(
-    fetch(event.request)
-      .then(response => {
-        const responseClone = response.clone();
-
-        caches.open(CACHE_NAME).then(cache => {
-          cache.put(event.request, responseClone);
-        });
-
+self.addEventListener("fetch", event => {
+    const request = event.request;
+    if (request.method !== "GET" || !request.url.startsWith(self.registration.scope)) return;
+    event.respondWith((async () => {
+        const cache = await caches.open(CACHE_NAME);
+        let response;
+        try {
+            response = await fetch(request);
+        } catch (error) {
+            const stored = await cache.match(request);
+            if (stored) return stored;
+            if (request.mode === "navigate") {
+                const index = await cache.match(new URL("index.html", self.registration.scope));
+                if (index) return index;
+            }
+            throw error;
+        }
+        if (response.ok) {
+            try {
+                await cache.put(request, response.clone());
+            } catch (error) {
+                console.warn("保存できませんでした", request.url, error);
+            }
+        }
         return response;
-      })
-      .catch(() => {
-        return caches.match(event.request);
-      })
-  );
+    })());
 });

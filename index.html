@@ -20,7 +20,7 @@
 
     <link
         rel="stylesheet"
-        href="./style.css?v=7"
+        href="./style.css?v=8"
     >
 </head>
 
@@ -30,11 +30,27 @@
         『ほつまつたゑ』暗唱支援システム
 
         <span class="version">
-            v1.0
+            v1.1
         </span>
     </h1>
 
+    <!-- 本文の選択欄は必要なときだけ開く。暗唱中は正解の本文を見せない。 -->
+    <label for="ayaSelect">アヤ</label>
     <select id="ayaSelect"></select>
+
+    <p id="practiceInfo" role="status"></p>
+    <details id="rangeBox" class="range-box">
+        <summary>特訓する箇所を選ぶ</summary>
+        <label for="pageSelect">ページ</label>
+        <select id="pageSelect"></select>
+        <label for="lineSelect">行</label>
+        <select id="lineSelect"></select>
+        <div class="button-row">
+            <button id="startDrill" type="button">ここから特訓</button>
+            <button id="setEnd" type="button" hidden>ここまで</button>
+        </div>
+    </details>
+    <button id="endDrill" type="button" hidden>特訓を終える</button>
 
     <textarea
         id="inputText"
@@ -59,7 +75,7 @@
 
     </div>
 
-    <div id="status"></div>
+    <div id="status" role="status"></div>
 
     <div id="positionInfo"></div>
 
@@ -102,6 +118,15 @@
                 <li>判定結果欄に詳細結果が表示される</li>
             </ol>
 
+            <h3>続きから始める・苦手な箇所を繰り返す</h3>
+            <p>次に開くと、同じ端末では前回のアヤ、判定位置、入力途中の文章を復元します。</p>
+            <p>［特訓する箇所を選ぶ］でページと行を選び、［ここから特訓］を押してください。
+                選んだ行から4行を繰り返します。ページをまたいでも続きます。アヤの末尾では残りの行までです。</p>
+            <p>範囲を変えるときは同じ選択欄で最後の行を選び、［ここまで］を押します。
+                1行ずつでも、残りの数行をまとめて入力しても判定できます。
+                正解すると次へ進み、最後まで正解すると先頭に戻ります。差異があるときは入力を直して再判定できます。</p>
+            <p>［クリア］は入力と判定結果を消します。［特訓を終える］で通常の判定に戻ります。</p>
+
             <h3>判定結果の見方</h3>
 
             <ul>
@@ -127,7 +152,7 @@
 
     </details>
 
-    <script src="./app.js?v=7"></script>
+    <script src="./app.js?v=8"></script>
 
 </body>
 </html>
