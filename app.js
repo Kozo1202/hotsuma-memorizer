@@ -13,55 +13,73 @@ function foldKana(value) {
         ch => String.fromCharCode(ch.charCodeAt(0) - 0x60));
 }
 
-function sounds(value) {
-    return Array.from(foldKana(value).replace(/\s/gu, ""));
+// 空白の幅だけをそろえる。空白の位置と個数は本文・入力の両方に保持する。
+// 改行は自由だが、前行の末尾に打った空白で次行の字下げを代用しない。
+function parseText(text) {
+    const letters = [], gaps = [], inputOffsets = [];
+    let count = 0, afterBreak = 0, hasBreak = false, offset = 0;
+    for (const ch of foldKana(text)) {
+        if (ch === "\n" || ch === "\r") {
+            hasBreak = true;
+            afterBreak = 0;
+            continue;
+        }
+        if (ch === " " || ch === "　" || ch === "\t") {
+            count++;
+            afterBreak++;
+        } else {
+            gaps.push({ count, hasBreak, afterBreak });
+            inputOffsets.push(offset);
+            letters.push(ch);
+            count = afterBreak = 0;
+            hasBreak = false;
+        }
+        offset++;
+    }
+    gaps.push({ count, hasBreak, afterBreak });
+    inputOffsets.push(offset);
+    return { letters, gaps, inputOffsets };
 }
 
 function buildCorpus(entries) {
-    const chars = [];
+    const segments = [], lines = [], starts = new Map(), rows = new Map();
     const indents = new Map();
-    const segments = [];
-    const starts = new Map();
-    const rows = new Map();
+    let offset = 0;
     for (const { aya, data } of entries) {
         const match = /aya(\d+)([^.]*)/i.exec(aya.file);
         const fallback = match ? "第" + Number(match[1]) + "アヤ" + match[2] : aya.file;
         const name = String(aya.title || aya.id || "");
         const title = !name || name === fallback ? fallback : fallback + "（" + name + "）";
-        let ayaLine = 0;
         const ayaRows = [];
         rows.set(aya.file, ayaRows);
-        const pages = Array.isArray(data) ? data : [data];
-        for (const [pageIndex, page] of pages.entries()) {
-            const lines = page.行 ?? page.lines;
-            if (!Array.isArray(lines) && typeof lines !== "string") throw Error(aya.file + " の行を読み取れません");
-            for (const [row, line] of (Array.isArray(lines) ? lines : [lines]).entries()) {
+        for (const [pageIndex, page] of (Array.isArray(data) ? data : [data]).entries()) {
+            const source = page.行 ?? page.lines;
+            if (!Array.isArray(source) && typeof source !== "string") throw Error(aya.file + " の行を読み取れません");
+            for (const [row, line] of (Array.isArray(source) ? source : [source]).entries()) {
                 if (typeof line !== "string") throw Error(aya.file + " に文字列以外の行があります");
-                ayaRows.push(chars.length);
-                ayaLine++;
-                // 原文で上段と下段を分けている最初の空白を境にする。
-                // 行頭に空白だけの上段がある場合も下段の位置を保つ。
-                const split = /[ \t\u3000]+/.exec(line.trimEnd());
-                if (split && split.index === 0) indents.set(chars.length, split[0].length);
-                const halves = split
-                    ? [line.slice(0, split.index), line.slice(split.index + split[0].length)]
-                    : [line];
+                lines.push(line);
+                ayaRows.push(offset);
+                const split = /[ \t\u3000]+/.exec(line);
+                const halves = split ? [line.slice(0, split.index), line.slice(split.index + split[0].length)] : [line];
+                if (split?.index === 0 && halves[1].length) indents.set(offset, split[0].length);
                 halves.forEach((part, half) => {
-                    const letters = sounds(part);
-                    if (!letters.length) return;
-                    segments.push({ offset: chars.length, file: aya.file, title, page: page.ページ || String(pageIndex + 1),
-                        row: row + 1, ayaLine, half });
-                    for (const letter of letters) {
-                        if (!starts.has(letter)) starts.set(letter, []);
-                        starts.get(letter).push(chars.length);
-                        chars.push(letter);
-                    }
+                    const size = parseText(part).letters.length;
+                    if (!size) return;
+                    segments.push({ offset, file: aya.file, title, page: page.ページ || String(pageIndex + 1),
+                        row: row + 1, ayaLine: ayaRows.length, half });
+                    offset += size;
                 });
             }
         }
     }
+    const { letters: chars, gaps } = parseText(lines.join("\n"));
     if (!chars.length) throw Error("照合する本文がありません");
-    return { chars, segments, starts, rows, indents };
+    chars.forEach((ch, i) => {
+        if (!starts.has(ch)) starts.set(ch, []);
+        starts.get(ch).push(i);
+    });
+    const maxGap = gaps.reduce((max, gap) => Math.max(max, gap.count), 0);
+    return { chars, segments, starts, rows, gaps, indents, maxGap };
 }
 
 function locate(offset) {
@@ -85,64 +103,64 @@ function positionText(offset) {
     return positionParts(offset).join("　");
 }
 
-// 開始位置が一つに絞れるまでは候補を残す。最後の候補が消える一字が最初の誤り。
-// 一度特定したらその位置から照合し続けるので、誤入力で別のアヤに飛ばない。
-function inspect(letters) {
-    if (anchor !== null) {
-        let n = 0;
-        while (n < letters.length && letters[n] === corpus.chars[anchor + n]) n++;
-        return { n, count: 1, start: anchor };
-    }
-    let candidates = corpus.starts.get(letters[0]) || [];
-    let n = candidates.length ? 1 : 0;
-    while (candidates.length > 1 && n < letters.length) {
-        const next = candidates.filter(start => corpus.chars[start + n] === letters[n]);
-        if (!next.length) break;
-        candidates = next;
-        n++;
-    }
-    if (candidates.length === 1) {
-        const start = candidates[0];
-        while (n < letters.length && letters[n] === corpus.chars[start + n]) n++;
-        return { n, count: 1, start };
-    }
-    return { n, count: candidates.length, start: null };
-}
-
-// 句の検索には音だけを使うが、字下げの検査用に各音の直前の空白数を保持する。
-// 改行前の空白を次の行の字下げに繰り入れない。全角・半角とも一字と数える。
-function parseInput(text) {
-    const letters = [];
-    const gaps = [];
-    let spaces = 0;
-    for (const ch of foldKana(text)) {
-        if (ch === " " || ch === "　" || ch === "\t") spaces++;
-        else if (/\s/u.test(ch)) spaces = 0;
-        else {
-            gaps.push(spaces);
-            letters.push(ch);
-            spaces = 0;
+// 開始位置が不明な間は、文字と空白が最も長く一致した候補を残す。
+// 途中の句から開始するときは、その手前の段の区切りを打つ必要はない。
+// ただし行頭の字下げは、以前の版と同様に最初から判定する。
+function compareAt(start, parsed) {
+    const { letters, gaps, inputOffsets } = parsed;
+    for (let i = 0; i <= letters.length; i++) {
+        const at = start + i;
+        const raw = corpus.gaps[at];
+        const typed = gaps[i];
+        let need = raw.count;
+        if (i === 0) need = corpus.indents.get(start) ?? (typed.count ? raw.count : 0);
+        let reason = "";
+        const misplaced = raw.hasBreak && typed.hasBreak &&
+            (typed.count - typed.afterBreak !== Math.max(0, need - raw.afterBreak));
+        if (misplaced) reason = "改行の前後の空白を確認してください。";
+        else if (typed.count > need) reason = "余分な空白が" + (typed.count - need) + "字あります。";
+        else if (i < letters.length && typed.count < need) reason = "空白を" + (need - typed.count) + "字入れてください。";
+        if (reason) {
+            const score = inputOffsets[i] - typed.count + Math.min(typed.count, need);
+            return { n: i, score, reason, at, need };
+        }
+        if (i === letters.length || letters[i] !== corpus.chars[at]) {
+            return { n: i, score: inputOffsets[i], at };
         }
     }
-    gaps.push(spaces);
-    return { letters, gaps };
 }
 
-function indentError(start, matched, letters, gaps) {
-    for (let i = 0; i <= matched; i++) {
-        const offset = start + i;
-        const needed = corpus.indents.get(offset);
-        if (!needed) continue;
-        // 必要な空白が足りない段階では、次のかなが入力されるまで待つ。
-        if (gaps[i] <= needed && (i === letters.length || gaps[i] === needed)) continue;
-        const s = locate(offset);
-        const location = s.title + "　" + s.page + "・" + s.row + "行目";
-        const message = location + "　行頭の空白は" + needed + "字です。" +
-            (gaps[i] < needed ? "「" + corpus.chars[offset] + "」の前に空白を" +
-                (needed - gaps[i]) + "字入れてください。" : "空白を" + (gaps[i] - needed) + "字減らしてください。");
-        return { index: i, message };
+function inspect(parsed) {
+    if (anchor !== null) return { ...compareAt(anchor, parsed), count: 1, start: anchor };
+    // 空白を落とした一字だけで、別の箇所に固定しない。まず読みの続きを手掛かりにし、
+    // 同じ読みが残る場合だけ空白の一致度で候補を絞る。
+    let candidates = corpus.starts.get(parsed.letters[0]) || [];
+    for (let i = 1; candidates.length > 1 && i < parsed.letters.length; i++) {
+        const next = candidates.filter(start => corpus.chars[start + i] === parsed.letters[i]);
+        if (!next.length) break;
+        candidates = next;
     }
-    return null;
+    let best = { n: 0, score: -1 }, count = 0, winner = null;
+    for (const start of candidates) {
+        const match = compareAt(start, parsed);
+        if (match.score > best.score) {
+            best = match;
+            count = 1;
+            winner = start;
+        } else if (match.score === best.score) {
+            // 末尾の空白まで正しく入力済みの候補を、同点の不一致より優先する。
+            const valid = !match.reason && match.n === parsed.letters.length;
+            const bestValid = !best.reason && best.n === parsed.letters.length;
+            if (bestValid && !valid) continue;
+            if (valid && !bestValid) {
+                best = match;
+                count = 0;
+            }
+            count++;
+            winner = count === 1 ? start : null;
+        }
+    }
+    return { ...best, start: winner, count, provisional: candidates.length > 1 };
 }
 
 function readSaved(key) {
@@ -191,25 +209,27 @@ function render(preview = false) {
         // IMEでかなになる前のローマ字は判定を保留する。変換中の候補では開始位置を固定しない。
         text = text.slice(0, input.selectionEnd).replace(/[a-zA-ZＡ-Ｚａ-ｚ]+$/u, "");
     }
-    const { letters, gaps } = parseInput(text);
+    const parsed = parseText(text);
+    const { letters } = parsed;
     let position = anchor === null ? "全アヤから入力箇所を探します" : "開始位置　" + positionText(anchor);
     let error = "";
     const hintLines = [];
     if (letters.length || anchor !== null) {
-        const { n, count, start } = inspect(letters);
+        const { n, count, start, reason, at, need, provisional } = inspect(parsed);
         if (start !== null) {
-            if (!preview) anchor = start;
+            if (!preview && !provisional) anchor = start;
             position = (n ? "現在地　" : "開始位置　") + positionText(start + Math.max(0, n - 1));
         } else {
             position = count ? "開始位置の候補 " + count + "か所" : "開始位置を特定できません";
         }
-        const indent = start === null ? null : indentError(start, n, letters, gaps);
-        if (indent) {
-            error = indent.message;
-            position = indent.index ? "現在地　" + positionText(start + indent.index - 1)
-                : "開始位置　" + positionText(start);
+        if (reason) {
+            if (start === null) error = "この位置の空白が原文と一致しません。" + reason;
+            else {
+                const place = at < corpus.chars.length ? positionText(at) + "の前" : "本文の末尾";
+                error = place + "の空白は" + need + "字です。" + reason;
+            }
         } else if (n < letters.length) {
-            const before = "入力の" + (n + 1) + "文字目";
+            const before = "入力の" + (parsed.inputOffsets[n] + 1) + "文字目";
             const typed = letters[n];
             let after;
             let correction;
@@ -228,6 +248,9 @@ function render(preview = false) {
                 if (correction) hintLines.push(hintLine("hint-source", correction.before, correction.letter, "です。"));
             }
         }
+    }
+    if (!letters.length && anchor === null && parsed.gaps[0].count > corpus.maxGap) {
+        error = "原文のどの箇所よりも空白が多く入力されています。";
     }
     byId("position").textContent = position;
     const hint = byId("liveHint");

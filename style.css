@@ -12,7 +12,7 @@ label, summary { font-weight: bold; }
 #liveHint strong { font-weight: 700; }
 #liveHint:empty { margin: 0; }
 textarea { width: 100%; min-height: 9em; padding: .6em; background: #fffdf7; border: 2px solid #8b7355; border-radius: 8px; resize: vertical; font: inherit; font-size: clamp(1.2rem, 3vw, 1.75rem); line-height: 1.65; }
-textarea[aria-invalid="true"] { border: 3px solid #a22418; }
+textarea[aria-invalid="true"] { background-color: #ffe1df; border: 2px solid #a22418; }
 .buttons { display: flex; flex-wrap: wrap; gap: .5em; margin: .7em 0 1.4em; }
 button { font: inherit; padding: .65em .9em; border: 0; border-radius: 8px; color: white; background: #6f4f28; cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }
