@@ -13,30 +13,22 @@ function foldKana(value) {
         ch => String.fromCharCode(ch.charCodeAt(0) - 0x60));
 }
 
-// 空白の幅だけをそろえる。空白の位置と個数は本文・入力の両方に保持する。
-// 改行は自由だが、前行の末尾に打った空白で次行の字下げを代用しない。
+// 各文字の手前にある空白と改行を順序どおり保持する。CRLFは一回の改行とする。
 function parseText(text) {
     const letters = [], gaps = [], inputOffsets = [];
-    let count = 0, afterBreak = 0, hasBreak = false, offset = 0;
-    for (const ch of foldKana(text)) {
-        if (ch === "\n" || ch === "\r") {
-            hasBreak = true;
-            afterBreak = 0;
-            continue;
-        }
-        if (ch === " " || ch === "　" || ch === "\t") {
-            count++;
-            afterBreak++;
-        } else {
-            gaps.push({ count, hasBreak, afterBreak });
+    let gap = "", offset = 0;
+    for (const ch of foldKana(text).replace(/\r\n?/g, "\n")) {
+        if (ch === "\n") gap += "\n";
+        else if (ch === " " || ch === "　" || ch === "\t") gap += " ";
+        else {
+            gaps.push(gap);
             inputOffsets.push(offset);
             letters.push(ch);
-            count = afterBreak = 0;
-            hasBreak = false;
+            gap = "";
         }
         offset++;
     }
-    gaps.push({ count, hasBreak, afterBreak });
+    gaps.push(gap);
     inputOffsets.push(offset);
     return { letters, gaps, inputOffsets };
 }
@@ -78,7 +70,7 @@ function buildCorpus(entries) {
         if (!starts.has(ch)) starts.set(ch, []);
         starts.get(ch).push(i);
     });
-    const maxGap = gaps.reduce((max, gap) => Math.max(max, gap.count), 0);
+    const maxGap = gaps.reduce((max, gap) => Math.max(max, gap.slice(gap.lastIndexOf("\n") + 1).length), 0);
     return { chars, segments, starts, rows, gaps, indents, maxGap };
 }
 
@@ -112,17 +104,23 @@ function compareAt(start, parsed) {
         const at = start + i;
         const raw = corpus.gaps[at];
         const typed = gaps[i];
-        let need = raw.count;
-        if (i === 0) need = corpus.indents.get(start) ?? (typed.count ? raw.count : 0);
-        let reason = "";
-        const misplaced = raw.hasBreak && typed.hasBreak &&
-            (typed.count - typed.afterBreak !== Math.max(0, need - raw.afterBreak));
-        if (misplaced) reason = "改行の前後の空白を確認してください。";
-        else if (typed.count > need) reason = "余分な空白が" + (typed.count - need) + "字あります。";
-        else if (i < letters.length && typed.count < need) reason = "空白を" + (need - typed.count) + "字入れてください。";
-        if (reason) {
-            const score = inputOffsets[i] - typed.count + Math.min(typed.count, need);
-            return { n: i, score, reason, at, need };
+        // 自由開始の最初の一字には、前の行を終える改行を要求しない。
+        let expected = raw;
+        if (i === 0) {
+            expected = corpus.indents.has(start) || typed.length
+                ? raw.slice(raw.lastIndexOf("\n") + 1) : "";
+        }
+        let j = 0;
+        while (j < typed.length && typed[j] === expected[j]) j++;
+        // 末尾までの正しい途中入力（行末でEnterを一度押した段階など）は受け付ける。
+        if (j < typed.length || (i < letters.length && j < expected.length)) {
+            const want = expected[j], got = typed[j];
+            let reason;
+            if (got === "\n") reason = want === " " ? "改行の前に原文どおり空白を入れてください。" : "余分な改行です。ここで押したEnterを一つ削除してください。";
+            else if (want === "\n") reason = "ここは原文の行末です。次の行の前で改行してください。";
+            else if (got === " ") reason = "余分な空白が1字以上あります。";
+            else reason = "空白を" + expected.slice(j).match(/^ +/)[0].length + "字入れてください。";
+            return { n: i, score: inputOffsets[i] - typed.length + j, reason, at };
         }
         if (i === letters.length || letters[i] !== corpus.chars[at]) {
             return { n: i, score: inputOffsets[i], at };
@@ -160,7 +158,7 @@ function inspect(parsed) {
             winner = count === 1 ? start : null;
         }
     }
-    return { ...best, start: winner, count, provisional: candidates.length > 1 };
+    return { ...best, start: winner, count, provisional: candidates.length > 1 || Boolean(best.reason) || best.n !== parsed.letters.length };
 }
 
 function readSaved(key) {
@@ -215,7 +213,7 @@ function render(preview = false) {
     let error = "";
     const hintLines = [];
     if (letters.length || anchor !== null) {
-        const { n, count, start, reason, at, need, provisional } = inspect(parsed);
+        const { n, count, start, reason, at, provisional } = inspect(parsed);
         if (start !== null) {
             if (!preview && !provisional) anchor = start;
             position = (n ? "現在地　" : "開始位置　") + positionText(start + Math.max(0, n - 1));
@@ -223,10 +221,10 @@ function render(preview = false) {
             position = count ? "開始位置の候補 " + count + "か所" : "開始位置を特定できません";
         }
         if (reason) {
-            if (start === null) error = "この位置の空白が原文と一致しません。" + reason;
+            if (start === null) error = "この位置の字配りが原文と一致しません。" + reason;
             else {
                 const place = at < corpus.chars.length ? positionText(at) + "の前" : "本文の末尾";
-                error = place + "の空白は" + need + "字です。" + reason;
+                error = place + "　" + reason;
             }
         } else if (n < letters.length) {
             const before = "入力の" + (parsed.inputOffsets[n] + 1) + "文字目";
@@ -249,7 +247,9 @@ function render(preview = false) {
             }
         }
     }
-    if (!letters.length && anchor === null && parsed.gaps[0].count > corpus.maxGap) {
+    if (anchor === null && parsed.gaps[0].includes("\n")) {
+        error = "入力の先頭に余分な改行があります。最初の行から入力してください。";
+    } else if (!letters.length && anchor === null && parsed.gaps[0].length > corpus.maxGap) {
         error = "原文のどの箇所よりも空白が多く入力されています。";
     }
     byId("position").textContent = position;

@@ -1,7 +1,7 @@
 // 画面・スクリプト・スタイルの版をそろえて保存する。URLは登録先を基準に解決する。
-const CACHE_NAME = "woshite-offline-v15";
+const CACHE_NAME = "woshite-offline-v16";
 const CORE_FILES = [
-    "./", "./index.html", "./style.css?v=13", "./app.js?v=13",
+    "./", "./index.html", "./style.css?v=14", "./app.js?v=14",
     "./manifest.webmanifest", "./data/aya-list.json"
 ];
 const ICONS = ["./icons/hotsuma-icon-192.png", "./icons/hotsuma-icon-512.png"];
