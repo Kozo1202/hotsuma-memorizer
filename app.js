@@ -206,13 +206,8 @@ function hintLine(className, before, letter, after) {
     return line;
 }
 
-function render(preview = false) {
-    let text = input.value;
-    if (preview) {
-        // IMEでかなになる前のローマ字は判定を保留する。変換中の候補では開始位置を固定しない。
-        text = text.slice(0, input.selectionEnd).replace(/[a-zA-ZＡ-Ｚａ-ｚ]+$/u, "");
-    }
-    const parsed = parseText(text);
+function render() {
+    const parsed = parseText(input.value);
     const { letters } = parsed;
     let position = anchor === null ? "全アヤから入力箇所を探します" : "開始位置　" + positionText(anchor);
     let error = "";
@@ -220,7 +215,7 @@ function render(preview = false) {
     if (letters.length || anchor !== null) {
         const { n, count, start, reason, at, provisional } = inspect(parsed);
         if (start !== null) {
-            if (!preview && !provisional) anchor = start;
+            if (!provisional) anchor = start;
             position = (n ? "現在地　" : "開始位置　") + positionText(start + Math.max(0, n - 1));
         } else {
             position = count ? "開始位置の候補 " + count + "か所" : "開始位置を特定できません";
@@ -273,16 +268,29 @@ function restart(same) {
     input.focus();
 }
 
-input.addEventListener("compositionstart", () => { composing = true; });
+// IMEの未確定文字（「ゑ」を選ぶ前の「え」など）は照合にも下書き保存にも使わない。
+function clearFeedback() {
+    byId("liveHint").textContent = "";
+    input.setAttribute("aria-invalid", "false");
+}
+
+input.addEventListener("compositionstart", () => {
+    composing = true;
+    clearFeedback();
+});
 input.addEventListener("compositionend", () => {
     composing = false;
     render();
     save();
 });
 input.addEventListener("input", event => {
-    const preview = composing || event.isComposing;
-    render(preview);
-    if (!preview) save();
+    if (composing) return;
+    if (event.isComposing) {
+        clearFeedback();
+        return;
+    }
+    render();
+    save();
 });
 byId("repeat").addEventListener("click", () => restart(true));
 byId("clear").addEventListener("click", () => restart(false));
