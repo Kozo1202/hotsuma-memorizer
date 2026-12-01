@@ -42,6 +42,7 @@ function buildCorpus(entries) {
         const fallback = match ? "第" + Number(match[1]) + "アヤ" + match[2] : aya.file;
         const name = String(aya.title || aya.id || "");
         const title = !name || name === fallback ? fallback : fallback + "（" + name + "）";
+        let textLineCount = 0;
         const ayaRows = [];
         rows.set(aya.file, ayaRows);
         for (const [pageIndex, page] of (Array.isArray(data) ? data : [data]).entries()) {
@@ -51,6 +52,9 @@ function buildCorpus(entries) {
                 if (typeof line !== "string") throw Error(aya.file + " に文字列以外の行があります");
                 lines.push(line);
                 ayaRows.push(offset);
+                // 空行も照合用の原文に残す。通算行番号は本文のある行だけで数える。
+                if (!/[^ \t\r\n\u3000]/u.test(line)) continue;
+                textLineCount++;
                 const split = /[ \t\u3000]+/.exec(line);
                 const halves = split ? [line.slice(0, split.index), line.slice(split.index + split[0].length)] : [line];
                 if (split?.index === 0 && halves[1].length) indents.set(offset, split[0].length);
@@ -58,7 +62,7 @@ function buildCorpus(entries) {
                     const size = parseText(part).letters.length;
                     if (!size) return;
                     segments.push({ offset, file: aya.file, title, page: page.ページ || String(pageIndex + 1),
-                        row: row + 1, ayaLine: ayaRows.length, half });
+                        row: row + 1, ayaLine: textLineCount, sourceLine: ayaRows.length, half });
                     offset += size;
                 });
             }
@@ -168,7 +172,8 @@ function readSaved(key) {
 function save() {
     const segment = anchor === null ? null : locate(anchor);
     // 本文データの前方に追加があっても、別のアヤを指さないように保存する。
-    const place = segment && { file: segment.file, line: segment.ayaLine, half: segment.half,
+    // 保存形式の line は、旧版と同じく空行を含む元データの行番号とする。
+    const place = segment && { file: segment.file, line: segment.sourceLine, half: segment.half,
         column: anchor - segment.offset, first: corpus.chars[anchor] };
     try { localStorage.setItem(storageKey, JSON.stringify({ place, draft: input.value })); } catch {}
 }
@@ -179,7 +184,7 @@ function restore() {
         input.value = typeof saved.draft === "string" ? saved.draft : "";
         const p = saved.place;
         if (p && Number.isInteger(p.column) && p.column >= 0) {
-            const s = corpus.segments.find(s => s.file === p.file && s.ayaLine === p.line && s.half === p.half);
+            const s = corpus.segments.find(s => s.file === p.file && s.sourceLine === p.line && s.half === p.half);
             if (s && s.offset + p.column < corpus.chars.length && locate(s.offset + p.column) === s &&
                 corpus.chars[s.offset + p.column] === p.first) anchor = s.offset + p.column;
         }
