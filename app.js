@@ -5,6 +5,7 @@ const storageKey = "hotsuma-recitation-free-v1";
 let corpus;
 let anchor = null;
 let composing = false;
+let previousPractice = null;
 
 // 一致位置は照合用の通し番号で扱い、画面に出すときだけ原文の位置に戻す。
 // Array.fromで数えるので、補助漢字なども一文字として位置を数える。
@@ -212,6 +213,7 @@ function render() {
     let position = anchor === null ? "全アヤから入力箇所を探します" : "開始位置　" + positionText(anchor);
     let error = "";
     const hintLines = [];
+    let guidance = "続きは、そのまま入力してください。";
     if (letters.length || anchor !== null) {
         const { n, count, start, reason, at, provisional } = inspect(parsed);
         if (start !== null) {
@@ -220,6 +222,7 @@ function render() {
         } else {
             position = count ? "開始位置の候補 " + count + "か所" : "開始位置を特定できません";
         }
+        if (anchor === null && count > 0) guidance = "もう少し続きを入力してください。";
         if (reason) {
             if (start === null) error = "この位置の字配りが原文と一致しません。" + reason;
             else {
@@ -257,15 +260,57 @@ function render() {
     if (hintLines.length) hint.replaceChildren(...hintLines);
     else if (hint.textContent !== error) hint.textContent = error;
     input.setAttribute("aria-invalid", String(Boolean(error)));
-    byId("repeat").disabled = anchor === null;
+    const hasInput = input.value.length > 0;
+    if (!hasInput) {
+        if (anchor !== null) guidance = "同じところから、もう一度入力してください。";
+        else guidance = previousPractice ? "覚えている別の句を入力してください。" : "覚えている句を入力してください。";
+    } else if (error) {
+        guidance = "入力欄の上に示したところを直してください。";
+    }
+    const guide = byId("guidance");
+    if (guide.textContent !== guidance) guide.textContent = guidance;
+    byId("actions").hidden = !hasInput && anchor === null;
+    byId("clear").disabled = !hasInput && anchor === null;
+    byId("repeat").disabled = !hasInput || anchor === null;
+
+    // 本人がすでに入力した最初の行だけを例示する。練習を戻した直後に原文を先回りして表示しない。
+    const firstLine = input.value.split("\n", 1)[0].trim();
+    const excerpt = Array.from(firstLine).slice(0, 16).join("");
+    let help = "入力欄を空にして、今回の書き出しから練習します。";
+    if (anchor === null) help = "書き出しの位置が決まると使えます。";
+    else if (excerpt && !error) help = "入力欄を空にして、「" + excerpt + (excerpt === firstLine ? "" : "…") + "」から練習します。";
+    byId("repeatHelp").textContent = help;
+    byId("undo").hidden = previousPractice === null;
 }
 
 function restart(same) {
+    // 空欄のまま別の練習に切り替えた場合も、直前まで書いていた文章に戻せるようにする。
+    if (!previousPractice || input.value) {
+        previousPractice = { anchor, draft: input.value, start: input.selectionStart, end: input.selectionEnd };
+    }
     if (!same) anchor = null;
     input.value = "";
     render();
     save();
     input.focus();
+}
+
+function undoRestart() {
+    if (!previousPractice) return;
+    const { anchor: savedAnchor, draft, start, end } = previousPractice;
+    previousPractice = null;
+    anchor = savedAnchor;
+    input.value = draft;
+    render();
+    save();
+    input.focus();
+    input.setSelectionRange(start, end);
+}
+
+function commitInput() {
+    if (input.value) previousPractice = null;
+    render();
+    save();
 }
 
 // IMEの未確定文字（「ゑ」を選ぶ前の「え」など）は照合にも下書き保存にも使わない。
@@ -280,8 +325,7 @@ input.addEventListener("compositionstart", () => {
 });
 input.addEventListener("compositionend", () => {
     composing = false;
-    render();
-    save();
+    commitInput();
 });
 input.addEventListener("input", event => {
     if (composing) return;
@@ -289,9 +333,9 @@ input.addEventListener("input", event => {
         clearFeedback();
         return;
     }
-    render();
-    save();
+    commitInput();
 });
+byId("undo").addEventListener("click", undoRestart);
 byId("repeat").addEventListener("click", () => restart(true));
 byId("clear").addEventListener("click", () => restart(false));
 

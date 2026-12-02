@@ -13,7 +13,14 @@ label, summary { font-weight: bold; }
 #liveHint:empty { margin: 0; }
 textarea { width: 100%; min-height: 9em; padding: .6em; background: #fffdf7; border: 2px solid #8b7355; border-radius: 8px; resize: vertical; font: inherit; font-size: clamp(1.2rem, 3vw, 1.75rem); line-height: 1.65; }
 textarea[aria-invalid="true"] { background-color: #ffe1df; border: 2px solid #a22418; }
-.buttons { display: flex; flex-wrap: wrap; gap: .5em; margin: .7em 0 1.4em; }
+#guidance { margin: .4em 0 .8em; }
+#guidance:empty { display: none; }
+.actions { display: grid; gap: 1em; margin: .8em 0 1.3em; }
+.actions[hidden] { display: none; }
+.actions p { margin: .3em 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+#undo, #retry { margin-bottom: .6em; }
+#undo { color: #563d20; background: #fffaf0; border: 1px solid #795e40; }
+button:focus-visible { outline: 3px solid #295879; outline-offset: 3px; }
 button { font: inherit; padding: .65em .9em; border: 0; border-radius: 8px; color: white; background: #6f4f28; cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }
 details { background: #fffaf0; border-radius: 8px; padding: .85em; line-height: 1.7; }

@@ -5,28 +5,36 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>『ほつまつたゑ』暗唱支援システム</title>
     <link rel="manifest" href="./manifest.webmanifest">
-    <link rel="stylesheet" href="./style.css?v=14">
+    <link rel="stylesheet" href="./style.css?v=15">
 </head>
 <body>
     <main>
-        <h1>『ほつまつたゑ』暗唱支援システム <small>v1.7.2</small></h1>
+        <h1>『ほつまつたゑ』暗唱支援システム <small>v1.8</small></h1>
         <label for="inputText">覚えているところから入力</label>
         <p id="position">本文を読み込んでいます…</p>
         <p id="liveHint" role="status" aria-live="polite"></p>
-        <textarea id="inputText" disabled aria-describedby="position liveHint" spellcheck="false"></textarea>
-        <div class="buttons">
-            <button id="repeat" disabled>同じ箇所をもう一度</button>
-            <button id="clear" disabled>別の箇所を始める</button>
-            <button id="retry" hidden>本文を再読み込み</button>
+        <textarea id="inputText" disabled aria-describedby="guidance position liveHint" spellcheck="false"></textarea>
+        <p id="guidance" role="status"></p>
+        <button id="undo" hidden>元に戻す</button>
+        <div class="actions" id="actions" hidden>
+            <div>
+                <button id="repeat" aria-describedby="repeatHelp" disabled>同じ書き出しでもう一度</button>
+                <p id="repeatHelp"></p>
+            </div>
+            <div>
+                <button id="clear" aria-describedby="clearHelp" disabled>別の句から始める</button>
+                <p id="clearHelp">入力欄を空にします。覚えている別の句から始められます。</p>
+            </div>
         </div>
+        <button id="retry" hidden>本文を再読み込み</button>
         <details>
             <summary>このシステムについて・使い方</summary>
             <p>暗唱内容をより正確に保つための確認用システムです。<br>ヲシテの読み書きができている方を対象としています。</p>
             <p>覚えている句を入力してください。行の途中や下段からでも始められます。<br>同じ書き出しが複数あるときは、続きの入力で場所を絞ります。</p>
             <p>位置が定まると、最後に合った文字のアヤ・ページ・行・段・文字目を表示します。<br>日本語入力の変換中は判定を待ち、確定した時点で照合します。<br>間違いがあれば、入力欄が薄い赤色になり、直す位置を示します。正すと元の色に戻ります。<br>原文で字下げしている行は、最初の文字の前に原文と同じ数の空白を入れてください。<br>全角・半角ともに一字と数えます。<br>文字の順序、空白、改行を原文と照合します。原文の行末でEnterを押してください。<br>ひらがなとカタカナは同じ音として扱います。</p>
-            <p>そのまま好きな長さを続けてください。<br>［同じ箇所をもう一度］は最初に入力した位置から、［別の箇所を始める］は全アヤからの検索に戻ります。<br>入力途中の文章はこの端末に保存します。</p>
+            <p>そのまま好きな長さを続けてください。<br>［同じ書き出しでもう一度］で今回の開始位置に戻ります。［別の句から始める］で全アヤから探し直します。<br>押し間違えたときは、続きの入力を確定する前に［元に戻す］を押してください。<br>入力途中の文章はこの端末に保存します。</p>
         </details>
     </main>
-    <script src="./app.js?v=16"></script>
+    <script src="./app.js?v=17"></script>
 </body>
 </html>
