@@ -213,7 +213,7 @@ function render() {
     let position = anchor === null ? "全アヤから入力箇所を探します" : "開始位置　" + positionText(anchor);
     let error = "";
     const hintLines = [];
-    let guidance = "続きは、そのまま入力してください。";
+    let guidance = "続きは、そのまま入力してください。次の行へは、入力欄で改行します。";
     if (letters.length || anchor !== null) {
         const { n, count, start, reason, at, provisional } = inspect(parsed);
         if (start !== null) {
@@ -263,7 +263,7 @@ function render() {
     const hasInput = input.value.length > 0;
     if (!hasInput) {
         if (anchor !== null) guidance = "同じところから、もう一度入力してください。";
-        else guidance = previousPractice ? "覚えている別の句を入力してください。" : "覚えている句を入力してください。";
+        else guidance = previousPractice ? "練習したい句を入力してください。今のアヤからも、別のアヤからも始められます。" : "覚えている句を入力してください。";
     } else if (error) {
         guidance = "入力欄の上に示したところを直してください。";
     }
