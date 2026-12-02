@@ -103,7 +103,7 @@ function positionText(offset) {
 // 開始位置が不明な間は、文字と空白が最も長く一致した候補を残す。
 // 途中の句から開始するときは、その手前の段の区切りを打つ必要はない。
 // ただし行頭の字下げは、以前の版と同様に最初から判定する。
-function compareAt(start, parsed) {
+function compareAt(start, parsed, skipLetter = -1) {
     const { letters, gaps, inputOffsets } = parsed;
     for (let i = 0; i <= letters.length; i++) {
         const at = start + i;
@@ -127,10 +127,40 @@ function compareAt(start, parsed) {
             else reason = "空白を" + expected.slice(j).match(/^ +/)[0].length + "字入れてください。";
             return { n: i, score: inputOffsets[i] - typed.length + j, reason, at };
         }
-        if (i === letters.length || letters[i] !== corpus.chars[at]) {
+        if (i === letters.length || (i !== skipLetter && letters[i] !== corpus.chars[at])) {
             return { n: i, score: inputOffsets[i], at };
         }
     }
+}
+
+// 開始位置が未確定で完全一致しない場合は、一字だけ直せば入力全体が合う箇所を探す。
+// 一字違いなら先頭二字の少なくとも一方は一致する。空白と改行は通常どおり照合する。
+function findSingleCorrection(parsed) {
+    const { letters } = parsed;
+    if (letters.length < 3) return null;
+    const starts = new Set(corpus.starts.get(letters[0]));
+    for (const offset of corpus.starts.get(letters[1]) || []) {
+        if (offset > 0) starts.add(offset - 1);
+    }
+
+    let result = null;
+    for (const start of starts) {
+        if (start + letters.length > corpus.chars.length) continue;
+        const mismatch = compareAt(start, parsed);
+        if (mismatch.reason || mismatch.n === letters.length) continue;
+        const full = compareAt(start, parsed, mismatch.n);
+        if (full.reason || full.n !== letters.length) continue;
+
+        const expected = corpus.chars[start + mismatch.n];
+        if (!result) {
+            result = { ...mismatch, start, count: 1, expected, provisional: true };
+        } else {
+            result.count++;
+            result.start = null;
+            if (result.n !== mismatch.n || result.expected !== expected) result.uncertain = true;
+        }
+    }
+    return result;
 }
 
 function inspect(parsed) {
@@ -162,6 +192,10 @@ function inspect(parsed) {
             count++;
             winner = count === 1 ? start : null;
         }
+    }
+    if (!best.reason && best.n < parsed.letters.length) {
+        const correction = findSingleCorrection(parsed);
+        if (correction) return correction;
     }
     return { ...best, start: winner, count, provisional: candidates.length > 1 || Boolean(best.reason) || best.n !== parsed.letters.length };
 }
@@ -213,9 +247,10 @@ function render() {
     let position = anchor === null ? "全アヤから入力箇所を探します" : "開始位置　" + positionText(anchor);
     let error = "";
     const hintLines = [];
+    let unresolvedCorrection = false;
     let guidance = "続きは、そのまま入力してください。次の行へは、入力欄で改行します。";
     if (letters.length || anchor !== null) {
-        const { n, count, start, reason, at, provisional } = inspect(parsed);
+        const { n, count, start, reason, at, provisional, expected, uncertain } = inspect(parsed);
         if (start !== null) {
             if (!provisional) anchor = start;
             position = (n ? "現在地　" : "開始位置　") + positionText(start + Math.max(0, n - 1));
@@ -223,7 +258,10 @@ function render() {
             position = count ? "開始位置の候補 " + count + "か所" : "開始位置を特定できません";
         }
         if (anchor === null && count > 0) guidance = "もう少し続きを入力してください。";
-        if (reason) {
+        if (uncertain) {
+            unresolvedCorrection = true;
+            error = "原文と一字違う候補が複数あり、直す文字をまだ特定できません。";
+        } else if (reason) {
             if (start === null) error = "この位置の字配りが原文と一致しません。" + reason;
             else {
                 const place = at < corpus.chars.length ? positionText(at) + "の前" : "本文の末尾";
@@ -234,7 +272,10 @@ function render() {
             const typed = letters[n];
             let after;
             let correction;
-            if (start === null) after = "で一致する箇所がなくなりました。";
+            if (start === null && expected !== undefined) {
+                after = "　開始位置の候補 " + count + "か所";
+                correction = { before: "どの候補でも原文は", letter: expected };
+            } else if (start === null) after = "で一致する箇所がなくなりました。";
             else if (start + n === corpus.chars.length) after = "。ここで本文が終わります。";
             else {
                 const offset = start + n;
@@ -264,6 +305,8 @@ function render() {
     if (!hasInput) {
         if (anchor !== null) guidance = "同じところから、もう一度入力してください。";
         else guidance = previousPractice ? "練習したい句を入力してください。今のアヤからも、別のアヤからも始められます。" : "覚えている句を入力してください。";
+    } else if (unresolvedCorrection) {
+        guidance = "覚えている続きを入力すると、候補を絞れます。";
     } else if (error) {
         guidance = "入力欄の上に示したところを直してください。";
     }
