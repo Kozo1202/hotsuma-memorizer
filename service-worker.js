@@ -1,5 +1,5 @@
 // 画面・スクリプト・スタイルの版をそろえて保存する。URLは登録先を基準に解決する。
-const CACHE_NAME = "woshite-offline-v24";
+const CACHE_NAME = "woshite-offline-v25";
 const CORE_FILES = [
     "./", "./index.html", "./style.css?v=15", "./app.js?v=19",
     "./manifest.webmanifest", "./data/aya-list.json"
